@@ -1,0 +1,12 @@
+time_us,thread,event,priority,mutex,deadline_us
+0,logger,release,10,,
+10,logger,lock,10,log_mutex,
+100,control,release,30,,500
+110,control,wait,30,log_mutex,500
+120,telemetry,start,20,,
+900,logger,unlock,10,log_mutex,
+1000,control,finish,30,,500
+10000,control,release,30,,500
+10100,control,finish,30,,500
+20000,control,release,30,,500
+20150,control,finish,30,,500
