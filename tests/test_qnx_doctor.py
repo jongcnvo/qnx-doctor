@@ -200,6 +200,38 @@ class SchedRobustnessTests(unittest.TestCase):
         ]
         self.assertEqual(len(qd.analyse_trace(rows).inversions), 1)
 
+    def test_medium_already_running_when_waiter_blocks(self):
+        # The medium thread starts BEFORE the high thread waits, so no
+        # start event follows the wait; the inversion must still be named
+        # exactly once, at the moment the waiter blocks.
+        rows = [
+            {"time_us": t, "thread": th, "event": ev, "priority": p,
+             "mutex": mx, "deadline_us": None}
+            for t, th, ev, p, mx in [
+                (0, "low", "lock", 10, "m"), (10, "med", "start", 20, ""),
+                (20, "high", "wait", 30, "m"), (30, "med", "start", 20, "")]
+        ]
+        inv = qd.analyse_trace(rows).inversions
+        self.assertEqual(len(inv), 1)
+        self.assertEqual(inv[0]["time_us"], 20)
+        self.assertEqual(inv[0]["running_medium"], "med")
+        self.assertEqual(inv[0]["holder"], "low")
+        self.assertEqual(inv[0]["waiter"], "high")
+
+    def test_no_inversion_when_running_thread_is_not_medium(self):
+        # A running thread at/above the waiter (or at/below the holder)
+        # is not a priority inversion.
+        for running_prio in (10, 30, 40):
+            rows = [
+                {"time_us": t, "thread": th, "event": ev, "priority": p,
+                 "mutex": mx, "deadline_us": None}
+                for t, th, ev, p, mx in [
+                    (0, "low", "lock", 10, "m"),
+                    (10, "other", "start", running_prio, ""),
+                    (20, "high", "wait", 30, "m")]
+            ]
+            self.assertEqual(qd.analyse_trace(rows).inversions, [])
+
     def test_unlock_clears_stale_wait(self):
         rows = [
             {"time_us": t, "thread": th, "event": ev, "priority": p,

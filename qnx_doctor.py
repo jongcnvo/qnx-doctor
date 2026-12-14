@@ -335,6 +335,30 @@ def analyse_trace(rows: list[dict]) -> SchedReport:
     running: set[str] = set()
     reported: set[tuple] = set()         # inversions already named for a wait
 
+    def check_inversions(t: float, mediums) -> None:
+        """Name an inversion for each medium thread running at time *t*
+        while a higher-priority thread waits on a lower-priority holder.
+        Called both when a medium thread starts and when a waiter starts
+        waiting, so an inversion is caught regardless of which came first."""
+        for medium in mediums:
+            for waiter, mutex in list(waiting.items()):
+                low = holder.get(mutex)
+                if low is None or waiter == medium or low == medium:
+                    continue
+                pw = priorities.get(waiter)
+                pm = priorities.get(medium)
+                pl = priorities.get(low)
+                key = (waiter, mutex, low, medium)
+                if None not in (pw, pm, pl) and pl < pm < pw \
+                        and key not in reported:
+                    reported.add(key)
+                    report.inversions.append({
+                        "time_us": t, "mutex": mutex,
+                        "holder": low, "holder_priority": pl,
+                        "waiter": waiter, "waiter_priority": pw,
+                        "running_medium": medium, "medium_priority": pm,
+                    })
+
     for row in rows:
         t, thread, event = row["time_us"], row["thread"], row["event"]
         if row.get("priority") is not None:
@@ -347,22 +371,7 @@ def analyse_trace(rows: list[dict]) -> SchedReport:
             pending_release[thread].append(t)
         elif event == "start":
             running.add(thread)
-            # Priority inversion: a medium thread runs while a high thread
-            # waits on a mutex held by a low thread.
-            for waiter, mutex in list(waiting.items()):
-                low = holder.get(mutex)
-                if low is None or waiter == thread or low == thread:
-                    continue
-                pw, pm, pl = priorities.get(waiter), priorities.get(thread), priorities.get(low)
-                key = (waiter, mutex, low, thread)
-                if None not in (pw, pm, pl) and pl < pm < pw and key not in reported:
-                    reported.add(key)
-                    report.inversions.append({
-                        "time_us": t, "mutex": mutex,
-                        "holder": low, "holder_priority": pl,
-                        "waiter": waiter, "waiter_priority": pw,
-                        "running_medium": thread, "medium_priority": pm,
-                    })
+            check_inversions(t, [thread])
         elif event == "finish":
             running.discard(thread)
             if pending_release[thread]:
@@ -386,6 +395,9 @@ def analyse_trace(rows: list[dict]) -> SchedReport:
                 reported = {k for k in reported if k[1] != row["mutex"]}
         elif event == "wait":
             waiting[thread] = row["mutex"]
+            # A medium thread may already be running when the waiter blocks;
+            # no later start event would reveal that inversion.
+            check_inversions(t, sorted(running))
 
     for thread in sorted(set(releases) | set(responses)):
         stats = ThreadStats(thread=thread, priority=priorities.get(thread))

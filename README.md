@@ -15,7 +15,7 @@ affiliated with or endorsed by BlackBerry or QNX.
 $ python3 qnx_doctor.py audit examples/sample-qnx-project   # 2 planted bugs
 $ python3 qnx_doctor.py sched examples/trace.csv            # 1 inversion named
 $ python3 qnx_doctor.py elf /bin/true                       # wrong-toolchain gate
-$ python3 -m unittest discover -s tests -v                  # 25 tests
+$ python3 -m unittest discover -s tests -v                  # 27 tests
 ```
 
 The sample project and trace are synthetic, with planted bugs, so every
@@ -79,8 +79,9 @@ PRIORITY INVERSIONS DETECTED: 1
 
 Per thread it reports activations, period mean/min/max, jitter, worst-case
 response time (plus p95 in `--json` output) and deadline misses — and it
-names the exact three threads in every priority inversion, which is the
-part that takes a human an afternoon. Unknown event names, missing mutex
+names the exact three threads in every priority inversion — including when
+the medium-priority thread was already running before the waiter blocked —
+which is the part that takes a human an afternoon. Unknown event names, missing mutex
 names and malformed numbers are rejected with the CSV line number instead
 of being silently ignored.
 
@@ -119,7 +120,7 @@ for `audit`, findings at or above `--fail-on`, default `error`) or `2`
   (e.g. `-Vgcc_ntoaarch64le`, `-Vgcc_ntox86_64`), recursive-make
   (`common.mk`) or CMake layouts, QEMU or hardware targets.
 - **Run**: `python3 qnx_doctor.py audit <your-qnx-project>`
-- **Test**: `python3 -m unittest discover -s tests -v` (25 tests, stdlib only)
+- **Test**: `python3 -m unittest discover -s tests -v` (27 tests, stdlib only)
 
 ## Evidence of QNX 8.0 use (for hackathon reviewers)
 
