@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 import re
 import struct
@@ -363,7 +364,7 @@ def analyse_trace(rows: list[dict]) -> SchedReport:
         t, thread, event = row["time_us"], row["thread"], row["event"]
         if row.get("priority") is not None:
             priorities[thread] = int(row["priority"])
-        if row.get("deadline_us"):
+        if row.get("deadline_us") is not None:
             deadlines[thread] = float(row["deadline_us"])
 
         if event == "release":
@@ -384,8 +385,15 @@ def analyse_trace(rows: list[dict]) -> SchedReport:
             holder[row["mutex"]] = thread
             waiting.pop(thread, None)
             reported = {k for k in reported if k[0] != thread}
+            # The waiter may already be blocked and a medium thread already
+            # running when the holder finally locks; no later start/wait
+            # event would reveal that inversion.
+            check_inversions(t, sorted(running))
         elif event == "unlock":
-            if holder.get(row["mutex"]) in (thread, None):
+            # Only the actual holder's unlock releases waiters. An unlock
+            # of a mutex nobody holds (truncated/merged trace) must not
+            # erase a real wait and hide a later inversion.
+            if holder.get(row["mutex"]) == thread:
                 holder.pop(row["mutex"], None)
                 # The waiter can proceed now; a stale wait must not produce
                 # phantom inversions if the mutex is re-locked later.
@@ -449,15 +457,23 @@ def load_trace_csv(path: Path) -> list[dict]:
                 raise ValueError(
                     f"line {lineno}: event {event!r} needs a mutex name")
             try:
+                time_us = float(row["time_us"])
+                priority = (float(row["priority"])
+                            if row.get("priority") else None)
+                deadline_us = (float(row["deadline_us"])
+                               if row.get("deadline_us") else None)
+                # nan/inf parse as floats but poison sorting, statistics
+                # and --json output (bare NaN is not valid JSON).
+                if not all(math.isfinite(v) for v in
+                           (time_us, priority, deadline_us) if v is not None):
+                    raise ValueError("non-finite numeric field")
                 rows.append({
-                    "time_us": float(row["time_us"]),
+                    "time_us": time_us,
                     "thread": row["thread"],
                     "event": event,
-                    "priority": (int(float(row["priority"]))
-                                 if row.get("priority") else None),
+                    "priority": int(priority) if priority is not None else None,
                     "mutex": row.get("mutex") or "",
-                    "deadline_us": (float(row["deadline_us"])
-                                    if row.get("deadline_us") else None),
+                    "deadline_us": deadline_us,
                 })
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"line {lineno}: bad numeric field ({exc})") from exc

@@ -243,6 +243,51 @@ class SchedRobustnessTests(unittest.TestCase):
         ]
         self.assertEqual(qd.analyse_trace(rows).inversions, [])
 
+    def test_inversion_when_holder_locks_after_waiter_blocks(self):
+        # Medium already running and waiter already blocked when the low
+        # holder locks: no start/wait event follows, so the lock itself
+        # must trigger the inversion check.
+        rows = [
+            {"time_us": t, "thread": th, "event": ev, "priority": p,
+             "mutex": mx, "deadline_us": None}
+            for t, th, ev, p, mx in [
+                (0, "med", "start", 20, ""), (10, "high", "wait", 30, "m"),
+                (20, "low", "lock", 10, "m")]
+        ]
+        inv = qd.analyse_trace(rows).inversions
+        self.assertEqual(len(inv), 1)
+        self.assertEqual(inv[0]["time_us"], 20)
+        self.assertEqual(inv[0]["holder"], "low")
+        self.assertEqual(inv[0]["waiter"], "high")
+        self.assertEqual(inv[0]["running_medium"], "med")
+
+    def test_phantom_unlock_does_not_erase_wait(self):
+        # An unlock of a mutex nobody holds must not clear a real wait.
+        rows = [
+            {"time_us": t, "thread": th, "event": ev, "priority": p,
+             "mutex": mx, "deadline_us": None}
+            for t, th, ev, p, mx in [
+                (0, "high", "wait", 30, "m"), (5, "x", "unlock", 15, "m"),
+                (10, "low", "lock", 10, "m"), (20, "med", "start", 20, "")]
+        ]
+        self.assertEqual(len(qd.analyse_trace(rows).inversions), 1)
+
+    def test_csv_rejects_nonfinite_and_zero_deadline_counts(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "t.csv"
+            for bad in ("nan,a,release,10,\n", "0,a,release,inf,\n",
+                        "0,a,release,10,inf\n"):
+                p.write_text("time_us,thread,event,priority,deadline_us\n" + bad)
+                with self.assertRaises(ValueError):
+                    qd.load_trace_csv(p)
+        rows = [
+            {"time_us": 0, "thread": "a", "event": "release", "priority": 10,
+             "mutex": "", "deadline_us": 0},
+            {"time_us": 50, "thread": "a", "event": "finish", "priority": 10,
+             "mutex": "", "deadline_us": None},
+        ]
+        self.assertEqual(qd.analyse_trace(rows).threads[0].deadline_misses, 1)
+
     def test_response_p95(self):
         rows = []
         for i in range(20):
